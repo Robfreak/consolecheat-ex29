@@ -6,6 +6,7 @@ import {
   FixedStepper,
   MAX_TPS,
   POWER_TICKS,
+  POWER_LIFETIME,
   SCORE_MODE_TICKS,
   createGame,
   occupiedForSpawn,
@@ -227,7 +228,7 @@ test("power-ups: shrink, double points, boost and slow durations", () => {
   put(d, 0, [[5, 5], [4, 5], [3, 5]], 1);
   d.powerups = [{ kind: "double", x: 6, y: 5, ttl: 50 }];
   stepTick(d);
-  assert.equal(d.snakes[0].double, POWER_TICKS.double - 1);
+  assert.equal(d.snakes[0].double, POWER_TICKS.double, "full duration right after pickup");
   d.food = [{ x: 7, y: 5 }];
   stepTick(d);
   assert.equal(d.snakes[0].score, 4, "double points: 2 for food");
@@ -239,8 +240,11 @@ test("power-ups: shrink, double points, boost and slow durations", () => {
   const base = ticksPerSecond(b);
   stepTick(b);
   assert.ok(ticksPerSecond(b) > base);
+  assert.equal(b.boost, POWER_TICKS.boost, "full duration right after pickup");
   for (let i = 0; i < POWER_TICKS.boost - 1; i++) stepTick(b);
-  assert.equal(b.boost, 0, "boost ends after 40 ticks");
+  assert.equal(b.boost, 1, "boost still active on the 40th following tick");
+  stepTick(b);
+  assert.equal(b.boost, 0, "boost ends after exactly 40 following ticks");
 
   const s = createGame(S({ wrap: true }), 1, 1);
   clearFood(s);
@@ -366,4 +370,76 @@ test("ranking with ties shares ranks; score mode ends after 720 ticks", () => {
   h.snakes[0].score = 2;
   h.snakes[1].score = 7;
   assert.deepEqual(roundResult(h).winners, [1]);
+});
+
+/** Counts the ticks after pickup on which the counter read at the start of the tick is > 0. */
+function activeFollowingTicks(g: Game, read: () => number): number {
+  let n = 0;
+  for (let i = 0; i < 200; i++) {
+    if (read() <= 0) break;
+    n++;
+    stepTick(g);
+  }
+  return n;
+}
+
+test("power-up timers: full duration on pickup, decrement only from the next tick, exactly 40/64 following ticks", () => {
+  for (const kind of ["boost", "slow", "ghost", "double"] as const) {
+    const g = createGame(S({ wrap: true }), 1, 3);
+    clearFood(g);
+    put(g, 0, [[5, 5], [4, 5], [3, 5]], 1);
+    g.powerups = [{ kind, x: 6, y: 5, ttl: 50 }];
+    stepTick(g);
+    const read = () => (kind === "boost" ? g.boost : kind === "slow" ? g.slow : kind === "ghost" ? g.snakes[0].ghost : g.snakes[0].double);
+    assert.equal(read(), POWER_TICKS[kind], kind + ": counter right after pickup");
+    const n = activeFollowingTicks(g, read);
+    assert.equal(n, POWER_TICKS[kind], kind + ": active following ticks");
+    assert.equal(n, kind === "double" ? 64 : 40);
+  }
+});
+
+test("power-up refresh: picking the same power-up again resets to the full duration without decrementing in that tick", () => {
+  const g = createGame(S({ wrap: true }), 1, 3);
+  clearFood(g);
+  put(g, 0, [[5, 5], [4, 5], [3, 5]], 1);
+  g.powerups = [{ kind: "ghost", x: 6, y: 5, ttl: 50 }];
+  stepTick(g);
+  for (let i = 0; i < 10; i++) stepTick(g);
+  assert.equal(g.snakes[0].ghost, 30);
+  const h = g.snakes[0].cells[0];
+  g.powerups = [{ kind: "ghost", x: h.x + 1, y: h.y, ttl: 50 }];
+  stepTick(g);
+  assert.equal(g.snakes[0].ghost, 40);
+  assert.equal(activeFollowingTicks(g, () => g.snakes[0].ghost), 40);
+});
+
+test("board power-ups stay exactly 80 ticks (spawned after the timer step, so no off-by-one)", () => {
+  assert.equal(POWER_LIFETIME, 80);
+  let checked = 0;
+  for (let seed = 1; seed <= 40 && checked < 5; seed++) {
+    const g = createGame(S({ powerups: true, wrap: true, board: "large" }), 1, seed);
+    const firstSeen = new Map<string, number>();
+    for (let i = 0; i < 700 && !g.over; i++) {
+      stepTick(g);
+      const now = new Set<string>();
+      for (const p of g.powerups) {
+        const k = p.kind + "@" + p.x + "," + p.y;
+        now.add(k);
+        if (!firstSeen.has(k)) {
+          firstSeen.set(k, g.tick);
+          assert.equal(p.ttl, POWER_LIFETIME, "ttl right after spawn");
+        }
+      }
+      for (const [k, t0] of firstSeen) {
+        if (now.has(k)) continue;
+        firstSeen.delete(k);
+        const head = g.snakes[0].cells[0];
+        const [xy] = k.split("@").slice(1);
+        if (xy === head.x + "," + head.y) continue; // collected, not expired
+        assert.equal(g.tick - t0, POWER_LIFETIME, "ticks on the board for " + k);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 5, "checked " + checked);
 });

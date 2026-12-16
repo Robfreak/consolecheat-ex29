@@ -31,7 +31,11 @@ export type Mode = "last" | "score";
 export type PowerKind = "boost" | "slow" | "shield" | "shrink" | "ghost" | "double";
 export const POWER_KINDS: PowerKind[] = ["boost", "slow", "shield", "shrink", "ghost", "double"];
 
-/** Durations in simulation ticks (8 ticks = 1 s at start speed; durations count ticks, not seconds). */
+/**
+ * Durations in simulation ticks (8 ticks = 1 s at start speed; durations count ticks, not seconds).
+ * The counter is set to the full duration on pickup and only decremented from the next tick on,
+ * so the effect lasts exactly this many ticks after the pickup tick.
+ */
 export const POWER_TICKS: Record<PowerKind, number> = {
   boost: 40,
   slow: 40,
@@ -235,16 +239,24 @@ function same(a: Cell, b: Cell): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-function applyPower(g: Game, s: Snake, kind: PowerKind, events: GameEvent[]) {
+/**
+ * Timers set in this tick. They are not decremented at the end of the same tick, so the counter is
+ * still the full duration afterwards and the effect lasts exactly POWER_TICKS following ticks.
+ */
+type Fresh = { boost: boolean; slow: boolean; ghost: Set<number>; double: Set<number> };
+
+function applyPower(g: Game, s: Snake, kind: PowerKind, events: GameEvent[], fresh: Fresh) {
   s.score += 2;
   switch (kind) {
     case "boost":
       g.boost = POWER_TICKS.boost;
       g.slow = 0;
+      fresh.boost = true;
       break;
     case "slow":
       g.slow = POWER_TICKS.slow;
       g.boost = 0;
+      fresh.slow = true;
       break;
     case "shield":
       s.shield = true;
@@ -257,9 +269,11 @@ function applyPower(g: Game, s: Snake, kind: PowerKind, events: GameEvent[]) {
     }
     case "ghost":
       s.ghost = POWER_TICKS.ghost;
+      fresh.ghost.add(s.id);
       break;
     case "double":
       s.double = POWER_TICKS.double;
+      fresh.double.add(s.id);
       break;
   }
   events.push({ type: "power", player: s.id, kind });
@@ -268,6 +282,7 @@ function applyPower(g: Game, s: Snake, kind: PowerKind, events: GameEvent[]) {
 /** One fixed simulation tick. Returns the events of this tick. */
 export function stepTick(g: Game): GameEvent[] {
   const events: GameEvent[] = [];
+  const fresh: Fresh = { boost: false, slow: false, ghost: new Set(), double: new Set() };
   if (g.over) return events;
   g.tick++;
   const alive = g.snakes.filter((s) => s.alive);
@@ -406,17 +421,17 @@ export function stepTick(g: Game): GameEvent[] {
     const pi = takes.get(s.id);
     if (pi === undefined || !s.alive || shielded.has(s.id) || takenIdx.has(pi)) continue;
     takenIdx.add(pi);
-    applyPower(g, s, g.powerups[pi].kind, events);
+    applyPower(g, s, g.powerups[pi].kind, events, fresh);
   }
   if (takenIdx.size) g.powerups = g.powerups.filter((_, i) => !takenIdx.has(i));
 
-  // 8. timers
+  // 8. timers: decrement, except counters that were (re)set by a pickup in this tick
   for (const s of g.snakes) {
-    if (s.ghost > 0) s.ghost--;
-    if (s.double > 0) s.double--;
+    if (s.ghost > 0 && !fresh.ghost.has(s.id)) s.ghost--;
+    if (s.double > 0 && !fresh.double.has(s.id)) s.double--;
   }
-  if (g.boost > 0) g.boost--;
-  if (g.slow > 0) g.slow--;
+  if (g.boost > 0 && !fresh.boost) g.boost--;
+  if (g.slow > 0 && !fresh.slow) g.slow--;
   for (const p of g.powerups) p.ttl--;
   g.powerups = g.powerups.filter((p) => p.ttl > 0);
 

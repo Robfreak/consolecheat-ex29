@@ -29,7 +29,9 @@ Snake für 1 bis 4 Spieler an einem Gerät, mit Gamepad, Tastatur oder Touch, Po
 
 ## Power-ups
 
-Erscheinen nur auf freien Feldern, höchstens 2 gleichzeitig, erster Versuch bei Tick 16, danach alle 48 Ticks; sie verschwinden nach 80 Ticks. Jedes gibt 2 Punkte. Abschaltbar.
+Erscheinen nur auf freien Feldern, höchstens 2 gleichzeitig, erster Versuch bei Tick 16, danach alle 48 Ticks; sie liegen genau 80 Ticks auf dem Feld (sie erscheinen nach dem Herunterzählen, werden also im Tick ihres Erscheinens nicht verringert). Jedes gibt 2 Punkte. Abschaltbar.
+
+Beim Einsammeln wird der Zähler auf die volle Dauer gesetzt und erst ab dem nächsten Tick heruntergezählt. Die Wirkung hält damit genau 40 bzw. 64 Ticks nach dem Tick des Einsammelns.
 
 | Power-up | Wirkung |
 | --- | --- |
